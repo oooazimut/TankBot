@@ -13,6 +13,9 @@ mb_ports = itertools.cycle([settings.modbus.port_l2tp, settings.modbus.port_pptp
 curr_port = next(mb_ports)
 wrong_connections = 0
 
+KEEP_REGISTER = 517
+KEEP_VALUE = 1
+
 
 def process_data(client: ModbusBaseClient, data: list):
     result = dict()
@@ -48,6 +51,15 @@ async def create_modbus_client(port: int):
     )
 
 
+async def keep_register(client, register: int, value: int) -> None:
+    try:
+        resp = await client.write_register(register, value, slave=16)
+        if resp.isError():
+            logger.error(f"Запись регистра {register} завершилась ошибкой: {resp}")
+    except Exception as exc:
+        logger.error(f"Ошибка записи регистра {register}: {exc}")
+
+
 async def poll_registers(address, count) -> dict | None:
     global wrong_connections
     global curr_port
@@ -69,6 +81,7 @@ async def poll_registers(address, count) -> dict | None:
                 if data.isError():
                     logger.error(f"Чтение регистров завершилось ошибкой: {data}")
                     return
+                await keep_register(client, KEEP_REGISTER, KEEP_VALUE)
                 return process_data(client, data.registers)
             except ModbusException as exc:
                 logger.error(f"Ошибка протокола Modbus: {exc}")

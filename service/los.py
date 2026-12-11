@@ -11,6 +11,8 @@ from service.modbus import poll_registers
 logger = logging.getLogger(__name__)
 default_accidents = 0
 
+SEND_DEFECTIVE_PUMP_ALARM = False  # временно отключено; True — вернуть рассылку
+
 
 def is_warning(level) -> bool:
     return settings.tank.warning < level <= settings.tank.critical
@@ -72,14 +74,14 @@ async def check_accidents(accidents: int, session: AsyncSession, bot: Bot):
         case 1:
             txt = settings.alarms.HIGH_CURRENT_FAILURE
         case 2:
-            txt = settings.alarms.POSSIBLY_DEFECTIVE_PUMP
+            if SEND_DEFECTIVE_PUMP_ALARM:
+                txt = settings.alarms.POSSIBLY_DEFECTIVE_PUMP
         case 3:
-            txt = (
-                settings.alarms.HIGH_CURRENT_FAILURE
-                + "\n"
-                + settings.alarms.POSSIBLY_DEFECTIVE_PUMP
-            )
-    await send_message(txt, session, bot)
+            txt = settings.alarms.HIGH_CURRENT_FAILURE
+            if SEND_DEFECTIVE_PUMP_ALARM:
+                txt += "\n" + settings.alarms.POSSIBLY_DEFECTIVE_PUMP
+    if txt:
+        await send_message(txt, session, bot)
 
 
 async def poll_and_save(bot: Bot, db_pool: async_sessionmaker[AsyncSession]):
