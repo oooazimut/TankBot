@@ -15,6 +15,7 @@ import routers
 from config import settings
 from custom.media_storage import MediaIdStorage
 from service.los import check_alarm, poll_and_save
+from service.sms_policy import CREATE_DAILY_TABLE_SQL, CREATE_TABLE_SQL
 
 
 async def main():
@@ -22,8 +23,12 @@ async def main():
         level=logging.WARNING,
         format="%(asctime)s %(levelname)s %(message)s",
     )
+    logging.getLogger("service.sms").setLevel(logging.INFO)
     # logging.getLogger("apscheduler").setLevel(logging.WARNING)
     engine = create_async_engine(settings.sqlite_async_dsn, echo=False)
+    async with engine.begin() as conn:
+        await conn.exec_driver_sql(CREATE_TABLE_SQL)
+        await conn.exec_driver_sql(CREATE_DAILY_TABLE_SQL)
     db_pool = async_sessionmaker(engine, expire_on_commit=False)
 
     bot = Bot(settings.bot_token.get_secret_value())

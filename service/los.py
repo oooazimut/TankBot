@@ -1,3 +1,5 @@
+from datetime import datetime, timezone
+
 from aiogram import Bot
 from apscheduler.executors.base import logging
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -5,29 +7,14 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from config import settings
 from db.models import Level
 from db.repo import los
+from service import sms_policy
+from service.alarm_state import classify_level, is_critical, is_failure, is_warning
 from service.mailing import send_message
 from service.modbus import poll_registers
+from service.sms import send_sms
 
 logger = logging.getLogger(__name__)
 default_accidents = 0
-
-SEND_DEFECTIVE_PUMP_ALARM = False  # временно отключено; True — вернуть рассылку
-
-
-def is_warning(level) -> bool:
-    return settings.tank.warning < level <= settings.tank.critical
-
-
-def is_critical(level) -> bool:
-    return settings.tank.critical < level <= settings.tank.high_border
-
-
-def is_failure(level) -> bool:
-    return any([level < settings.tank.low_border, level > settings.tank.high_border])
-
-
-def is_normal(level) -> bool:
-    return settings.tank.low_border <= level <= settings.tank.warning
 
 
 async def check_alarm(bot: Bot, db_pool: async_sessionmaker[AsyncSession]):
@@ -36,15 +23,15 @@ async def check_alarm(bot: Bot, db_pool: async_sessionmaker[AsyncSession]):
         level = await los.get_last(session)
         if not level:
             return
-        match level.level:
-            case l if is_failure(l):
-                txt = settings.alarms.SENSOR_FAILURE
-            case l if is_warning(l):
-                txt = settings.alarms.FIRST_CRIT_LEVEL
-            case l if is_critical(l):
-                txt = settings.alarms.SECOND_CRIT_LEVEL
-            case l if l >= settings.tank.pump_on:
-                txt = settings.alarms.POSSIBLY_LACK_OF_POWER
+        state = classify_level(level.level)
+        if state == "failure":
+            txt = settings.alarms.SENSOR_FAILURE
+        elif state == "warning":
+            txt = settings.alarms.FIRST_CRIT_LEVEL
+        elif state == "critical":
+            txt = settings.alarms.SECOND_CRIT_LEVEL
+        elif state == "lack_of_power":
+            txt = settings.alarms.POSSIBLY_LACK_OF_POWER
 
         if txt:
             await send_message(txt, session, bot)
@@ -74,12 +61,13 @@ async def check_accidents(accidents: int, session: AsyncSession, bot: Bot):
         case 1:
             txt = settings.alarms.HIGH_CURRENT_FAILURE
         case 2:
-            if SEND_DEFECTIVE_PUMP_ALARM:
-                txt = settings.alarms.POSSIBLY_DEFECTIVE_PUMP
+            txt = settings.alarms.POSSIBLY_DEFECTIVE_PUMP
         case 3:
-            txt = settings.alarms.HIGH_CURRENT_FAILURE
-            if SEND_DEFECTIVE_PUMP_ALARM:
-                txt += "\n" + settings.alarms.POSSIBLY_DEFECTIVE_PUMP
+            txt = (
+                settings.alarms.HIGH_CURRENT_FAILURE
+                + "\n"
+                + settings.alarms.POSSIBLY_DEFECTIVE_PUMP
+            )
     if txt:
         await send_message(txt, session, bot)
 
@@ -111,3 +99,15 @@ async def poll_and_save(bot: Bot, db_pool: async_sessionmaker[AsyncSession]):
 
         default_accidents = rr["accidents"]
         await los.new(session, curr_level)
+
+        try:
+            await sms_policy.process(
+                rr["level"],
+                rr["accidents"],
+                session,
+                enabled=settings.sms.enabled,
+                sender=send_sms,
+                now=datetime.now(timezone.utc),
+            )
+        except Exception as exc:
+            logger.error("Ошибка SMS-политики: %s", exc)

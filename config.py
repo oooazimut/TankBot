@@ -1,4 +1,4 @@
-from pydantic import BaseModel, SecretStr
+from pydantic import BaseModel, Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -26,11 +26,21 @@ class Alarms(BaseModel):
     POSSIBLY_DEFECTIVE_PUMP: str
 
 
+class SmsSettings(BaseModel):
+    enabled: bool = False
+    login: str = ""
+    password: SecretStr = SecretStr("")
+    apikey: SecretStr = SecretStr("")
+    phone: str = ""
+    sender: str = ""
+
+
 class Settings(BaseSettings):
     bot_token: SecretStr
     db_name: str
     modbus: ModbusSettings
     passwd: SecretStr
+    sms: SmsSettings = Field(default_factory=SmsSettings)
     tank: TankVars
     alarms: Alarms
 
