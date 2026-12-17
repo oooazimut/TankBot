@@ -15,7 +15,7 @@ Telegram-бот контроля уровня жидкости в резерву
 
 - Перезапуск: `/usr/local/bin/pm2 restart tankbot`
 - Логи: `~/.pm2/logs/tankbot-error.log` (корневой уровень WARNING; для `service.sms` включён INFO)
-- Тесты: `cd ~/Bots/TankBot && venv/bin/python -m unittest discover -s tests -p "test_*.py" -v` (19 тестов, без сети)
+- Тесты: `cd ~/Bots/TankBot && venv/bin/python -m unittest discover -s tests -p "test_*.py" -v` (27 тестов, без сети)
 - БД: `tankctrl.db` (SQLite); читать: `sqlite3 -readonly tankctrl.db "..."`
 - Конфиг: `.env` (в git не хранится), вложенные ключи через `__`
 - Перед изменением кода подгружай скилл `ub-mode` (глобальное правило в `~/.claude/CLAUDE.md`)
@@ -60,8 +60,10 @@ Telegram-бот контроля уровня жидкости в резерву
 
 ## Тревоги в Telegram (`service/los.py`, `service/mailing.py`)
 
-- `poll_and_save` каждые 15 с: читает ПЛК, при переходе уровня между категориями шлёт TG-тревогу (`check_level`), при смене кода аварии (`check_accidents`) шлёт TG-тревогу, ток > 1.5 А пишет в лог WARNING, сохраняет уровень, вызывает `sms_policy.process`.
+- `poll_and_save` каждые 15 с: читает ПЛК, при переходе уровня между категориями шлёт TG-тревогу (`check_level`), при смене кода аварии (`check_accidents`) шлёт TG-тревогу, лог «Насос работает» (`should_log_pump_working`, порог ≥ 3 А — `PUMP_WORKING_LOG_THRESHOLD`) временно отключён флагом `PUMP_WORKING_LOG_ENABLED = False`, сохраняет уровень, вызывает `sms_policy.process`.
 - Коды аварий (регистр 514): 1 — превышение тока; 2 — неисправен насос/засор; 3 — оба сообщения.
+- Валидация аварии 2 по току (`effective_accidents` в `service/alarm_state.py`): при токе ниже 3 А (`DEFECTIVE_PUMP_MIN_CURRENT`) код 2 игнорируется (эффективный 0), код 3 превращается в 1 (остаётся только превышение тока). Применяется в `poll_and_save` к Telegram и SMS.
+- Временно отключены аварии по току: `ACCIDENT_ALARMS_ENABLED = False` в `service/alarm_state.py` (передаётся в `effective_accidents(..., enabled=...)` в `poll_and_save`); коды 1/2/3 не уходят ни в Telegram, ни в SMS, уровневые тревоги работают. Для возврата — `True` и рестарт.
 - `check_alarm` ежедневно в 09:00: по последнему уровню отправляет TG-статус (failure/warning/critical/lack_of_power).
 - `send_message` рассылает всем пользователям из `users`; кнопка «Сброс» добавляется ко всем тревогам, кроме `POSSIBLY_LACK_OF_POWER`.
 - Пользователь попадает в `users`, введя общий пароль `PASSWD` в `/start`; после этого пароль больше не спрашивается.
@@ -88,7 +90,7 @@ Telegram-бот контроля уровня жидкости в резерву
 
 ## Известные особенности и долг
 
-- Лог `~/.pm2/logs/tankbot-error.log` большой (169 МБ+) и без ротации; строка «Насос работает, ток равен…» пишется каждые 15 с на WARNING.
+- Лог `~/.pm2/logs/tankbot-error.log` большой (169 МБ+) и без ротации; строка «Насос работает, ток равен…» пишется при токе ≥ 3 А (`PUMP_WORKING_LOG_THRESHOLD`), но сейчас лог временно отключён флагом `PUMP_WORKING_LOG_ENABLED = False`.
 - Таблица `levels` растёт без очистки (миллионы строк, ~240 МБ); политики retention нет.
 - `alembic` — заглушка; `CURR_SENSOR_FAILURE` в конфиге есть, но нигде не используется.
 - `send_message` глотает `TelegramBadRequest`; повторной доставки нет.

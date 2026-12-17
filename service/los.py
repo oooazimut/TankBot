@@ -8,7 +8,16 @@ from config import settings
 from db.models import Level
 from db.repo import los
 from service import sms_policy
-from service.alarm_state import classify_level, is_critical, is_failure, is_warning
+from service.alarm_state import (
+    ACCIDENT_ALARMS_ENABLED,
+    PUMP_WORKING_LOG_ENABLED,
+    classify_level,
+    effective_accidents,
+    is_critical,
+    is_failure,
+    is_warning,
+    should_log_pump_working,
+)
 from service.mailing import send_message
 from service.modbus import poll_registers
 from service.sms import send_sms
@@ -81,6 +90,9 @@ async def poll_and_save(bot: Bot, db_pool: async_sessionmaker[AsyncSession]):
         return
 
     async with db_pool() as session:
+        accidents = effective_accidents(
+            rr["accidents"], rr["current"], enabled=ACCIDENT_ALARMS_ENABLED
+        )
         curr_level = Level(level=rr["level"])
         prev_level = await los.get_last(session)
         if prev_level:
@@ -91,19 +103,19 @@ async def poll_and_save(bot: Bot, db_pool: async_sessionmaker[AsyncSession]):
                 session,
             )
 
-        if rr["accidents"] and rr["accidents"] != default_accidents:
-            await check_accidents(rr["accidents"], session, bot)
+        if accidents and accidents != default_accidents:
+            await check_accidents(accidents, session, bot)
 
-        if rr["current"] > 1.5:
+        if should_log_pump_working(rr["current"], enabled=PUMP_WORKING_LOG_ENABLED):
             logger.warning(f"Насос работает, ток равен: {rr['current']}")
 
-        default_accidents = rr["accidents"]
+        default_accidents = accidents
         await los.new(session, curr_level)
 
         try:
             await sms_policy.process(
                 rr["level"],
-                rr["accidents"],
+                accidents,
                 session,
                 enabled=settings.sms.enabled,
                 sender=send_sms,
